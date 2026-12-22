@@ -3,6 +3,7 @@
 <body><main id="m" style="display:contents"></main>
 <script type="module">
 import { connect, demo } from './net.js';
+import * as music from './music.js';
 const m = document.getElementById('m'), LET = 'ABCD';
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const show = (...n) => m.replaceChildren(...n);
@@ -11,6 +12,7 @@ let net, Q, pin, path, q = 0, phase = 'load', players = {}, answers = {}, tick;
 
 const file = el('input'); file.type = 'file'; file.accept = '.json';
 file.onchange = async () => {
+  music.init();
   try {
     Q = JSON.parse(await file.files[0].text());
     if (!Q.length || !Q.every(x => x.q && x.choices.length === 4 && x.answer >= 0 && x.answer < 4 && x.time > 0)) throw 0;
@@ -38,6 +40,7 @@ async function open() {
 const push = extra => net.set(`${path}/state`, { host: net.uid, phase, q, ...extra });
 
 function lobby() {
+  music.play('lobby');
   const url = new URL('index.html', location.href); url.search = '?pin=' + pin;
   const qr = el('div'); qr.id = 'qr';
   if (window.QRCode) new QRCode(qr, { text: url.href, width: 260, height: 260 });
@@ -53,7 +56,7 @@ function count() {
   c.textContent = `ตอบแล้ว ${n} / ${Object.keys(players).length}`;
 }
 async function ask() {
-  clearInterval(tick); phase = 'question';
+  clearInterval(tick); phase = 'question'; music.play('question');
   const x = Q[q];
   await net.update({ [`${path}/answers/${q}`]: null, [`${path}/state`]: { host: net.uid, phase, q, qid: String(q), text: x.q, choices: x.choices, startAt: net.stamp(), dur: x.time } });
   const t = el('div', 'timer', x.time), c = el('p', 'mute'); c.id = 'count';
@@ -68,7 +71,7 @@ async function ask() {
 }
 async function reveal() {
   if (phase !== 'question') return;
-  clearInterval(tick); phase = 'reveal';
+  clearInterval(tick); phase = 'reveal'; music.play('reveal');
   const x = Q[q];
   const start = await net.get(`${path}/state/startAt`);
   await push({ answer: x.answer });           // ปิดรับคำตอบก่อนคิดคะแนน
@@ -91,7 +94,7 @@ async function reveal() {
 }
 async function board(final) {
   final = final || q >= Q.length - 1;
-  phase = final ? 'end' : 'board';
+  phase = final ? 'end' : 'board'; music.play(phase);
   await push();
   const top = Object.values(players).sort((a, b) => b.score - a.score).slice(0, final ? 10 : 5);
   const list = el('ol');
