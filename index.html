@@ -1,0 +1,58 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Christmas Quiz</title><link rel="stylesheet" href="style.css"></head>
+<body><main id="m" style="width:100%;display:contents"></main>
+<script type="module">
+import { connect } from './net.js';
+const m = document.getElementById('m'), LET = 'ABCD';
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const show = (...n) => m.replaceChildren(...n);
+show(el('h2', '', 'กำลังเชื่อมต่อ…'));
+let net;
+try { net = await connect(); } catch (e) { show(el('h2', 'warn', 'เชื่อมต่อไม่ได้ ลองโหลดหน้าใหม่')); throw e; }
+let pin = new URLSearchParams(location.search).get('pin') || '', me = null, state = null, mine = {};
+
+function joinForm(msg) {
+  const p = el('input'), n = el('input'), b = el('button', '', 'เข้าร่วมเกม');
+  p.placeholder = 'รหัสเกม 6 หลัก'; p.inputMode = 'numeric'; p.value = pin;
+  n.placeholder = 'ชื่อเล่น / ชื่อทีม'; n.maxLength = 20;
+  b.onclick = async () => {
+    pin = p.value.trim(); const name = n.value.trim();
+    if (!/^\d{6}$/.test(pin) || !name) return joinForm('กรอกรหัสและชื่อให้ครบ');
+    b.disabled = true;
+    try {
+      if (!await net.get(`games/${pin}/state`)) return joinForm('ไม่พบเกมนี้');
+      if (!await net.get(`games/${pin}/players/${net.uid}`)) await net.set(`games/${pin}/players/${net.uid}`, { name, score: 0 });
+      enter();
+    } catch { joinForm('เข้าร่วมไม่สำเร็จ ลองอีกครั้ง'); }
+  };
+  show(el('h1', '', '🎄 Christmas Quiz'), el('p', 'warn', msg || ''), p, n, b);
+}
+function enter() {
+  net.watch(`games/${pin}/players/${net.uid}`, v => { me = v; draw(); });
+  net.watch(`games/${pin}/state`, v => { state = v; draw(); });
+}
+function draw() {
+  if (!me || !state) return;
+  const { phase, q } = state, head = el('p', 'mute', `${me.name} · ${me.score} คะแนน`);
+  if (phase === 'lobby') return show(el('h1', '', 'เข้าร่วมแล้ว!'), el('h2', '', 'รอพิธีกรเริ่มเกม'), head);
+  if (phase === 'question') {
+    if (mine[q] != null) return show(el('h1', '', `ตอบ ${LET[mine[q]]} แล้ว`), el('h2', '', 'รอเฉลย…'), head);
+    const g = el('div', 'grid');
+    state.choices.forEach((t, i) => {
+      const b = el('button', `c c${i}`, `${LET[i]}. ${t}`);
+      b.onclick = async () => {
+        mine[q] = i; draw();
+        try { await net.set(`games/${pin}/answers/${q}/${net.uid}`, { c: i, t: net.stamp() }); }
+        catch { const s = await net.get(`games/${pin}/answers/${q}/${net.uid}`); if (s) mine[q] = s.c; else delete mine[q]; draw(); }
+      };
+      g.append(b);
+    });
+    return show(el('h2', '', state.text), g, head);
+  }
+  if (phase === 'reveal') {
+    const ok = me.last?.q === q && me.last.ok;
+    return show(el('div', 'big', ok ? `ถูกต้อง +${me.last.pts}` : me.last?.q === q ? 'ยังไม่ถูก' : 'ไม่ได้ตอบ'), el('h2', '', `เฉลย: ${LET[state.answer]}`), head);
+  }
+  show(el('h1', '', phase === 'end' ? 'จบเกมแล้ว 🎉' : 'ดูอันดับบนจอใหญ่'), head);
+}
+if (pin && await net.get(`games/${pin}/players/${net.uid}`)) enter(); else joinForm();
+</script></body></html>

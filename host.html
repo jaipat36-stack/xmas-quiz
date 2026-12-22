@@ -1,0 +1,102 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Host · Christmas Quiz</title><link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head>
+<body><main id="m" style="display:contents"></main>
+<script type="module">
+import { connect, demo } from './net.js';
+const m = document.getElementById('m'), LET = 'ABCD';
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const show = (...n) => m.replaceChildren(...n);
+const btn = (text, f) => { const b = el('button', '', text); b.onclick = () => { b.disabled = true; f(); }; return b; };
+let net, Q, pin, path, q = 0, phase = 'load', players = {}, answers = {}, tick;
+
+const file = el('input'); file.type = 'file'; file.accept = '.json';
+file.onchange = async () => {
+  try {
+    Q = JSON.parse(await file.files[0].text());
+    if (!Q.length || !Q.every(x => x.q && x.choices.length === 4 && x.answer >= 0 && x.answer < 4 && x.time > 0)) throw 0;
+    show(el('h2', '', 'กำลังเชื่อมต่อ…'));
+    net = await connect(); await open();
+  } catch (e) { console.error(e); show(el('h2', 'warn', 'เปิดเกมไม่ได้ ตรวจไฟล์คำถามและการตั้งค่า Firebase แล้วโหลดหน้าใหม่')); }
+};
+show(el('h1', '', '🎄 หน้าพิธีกร'), el('p', 'mute', 'เลือกไฟล์ questions.json จากเครื่องนี้'), file);
+
+async function open() {
+  pin = sessionStorage.pin;
+  const old = pin && await net.get(`games/${pin}/state`);
+  if (old && old.host === net.uid && old.phase !== 'end') { q = old.q; phase = old.phase; }
+  else {
+    pin = sessionStorage.pin = String(Math.floor(100000 + Math.random() * 900000)); phase = 'lobby';
+    path = `games/${pin}`; await net.set(`${path}/state`, { host: net.uid, phase, q: 0 });
+  }
+  path = `games/${pin}`;
+  net.watch(`${path}/players`, v => { players = v || {}; if (phase === 'lobby') lobby(); });
+  net.watch(`${path}/answers`, v => { answers = v || {}; count(); });
+  if (phase === 'lobby') lobby();
+  else if (phase === 'question') ask();   // โหลดหน้าใหม่กลางข้อ = เริ่มข้อนั้นใหม่
+  else board(phase === 'end');
+}
+const push = extra => net.set(`${path}/state`, { host: net.uid, phase, q, ...extra });
+
+function lobby() {
+  const url = new URL('index.html', location.href); url.search = '?pin=' + pin;
+  const qr = el('div'); qr.id = 'qr';
+  if (window.QRCode) new QRCode(qr, { text: url.href, width: 260, height: 260 });
+  const names = el('div', 'chips'); Object.values(players).forEach(p => names.append(el('span', '', p.name)));
+  show(el('h1', '', 'สแกนเพื่อเข้าร่วม'), qr, el('div', 'big', pin), el('p', 'mute', url.href),
+    el('h2', '', `ผู้เล่น ${Object.keys(players).length} คน`), names, btn('เริ่มเกม ▶', () => { q = 0; ask(); }),
+    ...(demo ? [el('p', 'warn', 'โหมดทดลอง: ยังไม่ได้ใส่ค่า Firebase มือถือจะเข้าร่วมไม่ได้')] : []));
+}
+function count() {
+  const c = document.getElementById('count');
+  if (!c || phase !== 'question') return;
+  const n = Object.keys(answers[q] || {}).length;
+  c.textContent = `ตอบแล้ว ${n} / ${Object.keys(players).length}`;
+}
+async function ask() {
+  clearInterval(tick); phase = 'question';
+  const x = Q[q];
+  await net.update({ [`${path}/answers/${q}`]: null, [`${path}/state`]: { host: net.uid, phase, q, qid: String(q), text: x.q, choices: x.choices, startAt: net.stamp(), dur: x.time } });
+  const t = el('div', 'timer', x.time), c = el('p', 'mute'); c.id = 'count';
+  const g = el('div', 'grid'); x.choices.forEach((s, i) => g.append(el('div', `c c${i}`, `${LET[i]}. ${s}`)));
+  show(el('p', 'mute', `ข้อ ${q + 1} / ${Q.length}`), el('h2', '', x.q), t, g, c, btn('เฉลยเลย', reveal));
+  count();
+  const end = Date.now() + x.time * 1000;
+  tick = setInterval(() => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)); t.textContent = left;
+    if (!left) reveal();
+  }, 200);
+}
+async function reveal() {
+  if (phase !== 'question') return;
+  clearInterval(tick); phase = 'reveal';
+  const x = Q[q];
+  const start = await net.get(`${path}/state/startAt`);
+  await push({ answer: x.answer });           // ปิดรับคำตอบก่อนคิดคะแนน
+  const got = await net.get(`${path}/answers/${q}`) || {};
+  const t0 = start ?? Math.min(...Object.values(got).map(a => a.t));
+  const up = {}, tally = [0, 0, 0, 0];
+  for (const [id, p] of Object.entries(players)) {
+    const a = got[id]; if (!a) continue;
+    tally[a.c]++;
+    if (p.last?.q === q) continue;            // กันให้คะแนนซ้ำ
+    const ok = a.c === x.answer;
+    const pts = ok ? Math.round(1000 - 500 * Math.min(1, Math.max(0, (a.t - t0) / (x.time * 1000)))) : 0;
+    up[`${path}/players/${id}/score`] = p.score + pts;
+    up[`${path}/players/${id}/last`] = { q, ok, pts };
+  }
+  if (Object.keys(up).length) await net.update(up);
+  const g = el('div', 'grid');
+  x.choices.forEach((s, i) => g.append(el('div', `c c${i}${i === x.answer ? '' : ' dim'}`, `${LET[i]}. ${s}  (${tally[i]} คน)`)));
+  show(el('h2', '', x.q), g, btn('ดูอันดับ', () => board(false)));
+}
+async function board(final) {
+  final = final || q >= Q.length - 1;
+  phase = final ? 'end' : 'board';
+  await push();
+  const top = Object.values(players).sort((a, b) => b.score - a.score).slice(0, final ? 10 : 5);
+  const list = el('ol');
+  top.forEach((p, i) => { const li = el('li'); li.append(el('span', '', `${['🥇', '🥈', '🥉'][i] || i + 1 + '.'} ${p.name}`), el('b', '', p.score)); list.append(li); });
+  show(el('h1', '', final ? '🏆 ผู้ชนะ' : 'อันดับตอนนี้'), list,
+    final ? btn('เปิดเกมใหม่', () => { sessionStorage.removeItem('pin'); location.reload(); }) : btn('ข้อต่อไป ▶', () => { q++; ask(); }));
+}
+</script></body></html>
