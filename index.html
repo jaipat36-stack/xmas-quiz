@@ -18,11 +18,15 @@ function joinForm(msg) {
     pin = p.value.trim(); const name = n.value.trim();
     if (!/^\d{6}$/.test(pin) || !name) return joinForm('กรอกรหัสและชื่อให้ครบ');
     b.disabled = true;
+    let step = 'อ่านเกม';
     try {
       if (!await net.get(`games/${pin}/state`)) return joinForm('ไม่พบเกมนี้');
-      if (!await net.get(`games/${pin}/players/${net.uid}`)) await net.set(`games/${pin}/players/${net.uid}`, { name, score: 0 });
+      step = 'ตรวจชื่อผู้เล่น';
+      const had = await net.get(`games/${pin}/players/${net.uid}`);
+      step = 'บันทึกชื่อ';
+      if (!had) await net.set(`games/${pin}/players/${net.uid}`, { name, score: 0 });
       enter();
-    } catch { joinForm('เข้าร่วมไม่สำเร็จ ลองอีกครั้ง'); }
+    } catch (e) { console.error(e); joinForm(`เข้าร่วมไม่สำเร็จ (ขั้น${step}: ${e.code || e.message})`); }
   };
   show(el('h1', '', '🎄 Christmas Quiz'), el('p', 'warn', msg || ''), p, n, b);
 }
